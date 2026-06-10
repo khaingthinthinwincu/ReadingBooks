@@ -1,0 +1,6 @@
+{
+  "name": "Books & Friends",
+  "description": "Collaborative reading platform where members can create and register reading sessions, log reading progress, and discuss in single-thread forums with reactions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

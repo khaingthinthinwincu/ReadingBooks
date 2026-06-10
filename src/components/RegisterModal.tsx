@@ -1,0 +1,313 @@
+import React, { useState, useRef } from 'react';
+import { User } from '../types';
+import { supabase } from '../supabase';
+import { Upload, Loader2, Check } from 'lucide-react';
+import { useLanguage } from '../locales/LanguageContext';
+
+interface RegisterModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onRegister: (newUser: User) => void;
+  existingUsernames: string[];
+}
+
+const AVATAR_PRESETS = [
+  { url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150', label: 'Elegance' },
+  { url: 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=150', label: 'Classic' },
+  { url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150', label: 'Artistic' },
+  { url: 'https://images.unsplash.com/photo-1501196354995-cbb51c65aaea?w=150', label: 'Scholarly' },
+  { url: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150', label: 'Warmth' }
+];
+
+const COLOR_PRESETS = [
+  '#FF6B35', // Vibrant Orange
+  '#247B7B', // Deep Marine Teal
+  '#FFD166', // Sunflower Yellow
+  '#54478C', // Violet Blue
+  '#2C3047', // Midnight Slate
+  '#06D6A0'  // Emerald Green
+];
+
+export default function RegisterModal({ isOpen, onClose, onRegister, existingUsernames }: RegisterModalProps) {
+  const { t } = useLanguage();
+  const [username, setUsername] = useState('');
+  const [bio, setBio] = useState('');
+  const [color, setColor] = useState('#FF6B35');
+  const [avatarUrl, setAvatarUrl] = useState(AVATAR_PRESETS[0].url);
+  const [error, setError] = useState('');
+
+  // Custom File Upload states
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+
+  const handleFileUpload = async (file: File) => {
+    if (!file) return;
+
+    // Validate type is image
+    if (!file.type.startsWith('image/')) {
+      setUploadError(t('uploadInvalidTypeErr'));
+      return;
+    }
+
+    // Limit size is 5MB
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError(t('uploadLimitErr'));
+      return;
+    }
+
+    setIsUploading(true);
+    setUploadError('');
+
+    try {
+      const fileExt = file.name.split('.').pop();
+      const tempId = `reg-${Date.now()}`;
+      const fileName = `${tempId}.${fileExt}`;
+      const filePath = `user-avatars/${fileName}`;
+
+      const { data, error: uploadErr } = await supabase.storage
+        .from('avatars')
+        .upload(filePath, file, {
+          cacheControl: '3600',
+          upsert: true
+        });
+
+      if (uploadErr) {
+        throw uploadErr;
+      }
+
+      // Retrieve public URL
+      const { data: urlData } = supabase.storage
+        .from('avatars')
+        .getPublicUrl(filePath);
+
+      if (!urlData || !urlData.publicUrl) {
+        throw new Error(t('uploadSuccessUrlErr'));
+      }
+
+      setAvatarUrl(urlData.publicUrl);
+    } catch (err: any) {
+      console.error('Error uploading file to Supabase Storage:', err);
+      setUploadError(
+        `${t('uploadFailedPrefix')} ${err.message || err}. ${t('uploadFailedBucketTip')}`
+      );
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = () => {
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      handleFileUpload(file);
+    }
+  };
+
+  const triggerFileSelect = () => {
+    fileInputRef.current?.click();
+  };
+
+  if (!isOpen) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+
+    const formattedUsername = username.trim().toLowerCase().replace(/\s+/g, '_');
+    
+    if (!formattedUsername) {
+      setError(t('usernameRequiredErr'));
+      return;
+    }
+
+    if (formattedUsername.length < 3) {
+      setError(t('usernameMinLengthErr'));
+      return;
+    }
+
+    if (existingUsernames.includes(formattedUsername)) {
+      setError(t('usernameTakenErr'));
+      return;
+    }
+
+    const newUser: User = {
+      id: 'user-' + Date.now().toString(),
+      username: formattedUsername,
+      avatarUrl,
+      bio: bio.trim() || undefined,
+      joinedDate: new Date().toISOString().split('T')[0],
+      color
+    };
+
+    onRegister(newUser);
+    setUsername('');
+    setBio('');
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+      <div className="w-full max-w-md p-8 bg-white border-2 border-brand-border rounded-3xl shadow-xl animate-in fade-in zoom-in-95 duration-200">
+        <div className="flex items-center justify-between mb-6">
+          <h2 className="text-2xl font-bold font-heading text-brand-text">{t('joinBooksAppName')}</h2>
+          <button 
+            onClick={onClose}
+            className="p-1 text-gray-400 hover:text-brand-primary rounded-full transition-colors"
+          >
+            ✕
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {error && (
+            <div className="p-3 text-sm text-[#D9383A] bg-red-50 border border-red-200 rounded-xl font-medium">
+              ⚠️ {error}
+            </div>
+          )}
+
+          <div>
+            <label className="block mb-2 text-sm font-bold text-brand-text">{t('usernameUniqueLabel')}</label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. jennie_reads"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              className="w-full px-4 py-3 bg-brand-bg/50 border-2 border-[#E9ECEF] focus:border-brand-primary focus:outline-none rounded-xl text-brand-text font-medium"
+            />
+            <p className="mt-1 text-xs text-gray-500">{t('usernameUniqueDesc')}</p>
+          </div>
+
+          <div>
+            <label className="block mb-2 text-sm font-bold text-brand-text">{t('selectAvatarStyle')}</label>
+            <div className="flex gap-3 overflow-x-auto pb-1 items-center mb-3">
+              {AVATAR_PRESETS.map((av) => (
+                <button
+                  type="button"
+                  key={av.url}
+                  onClick={() => setAvatarUrl(av.url)}
+                  className={`relative flex-shrink-0 w-12 h-12 rounded-full overflow-hidden border-2 transition-all ${
+                    avatarUrl === av.url ? 'border-brand-primary scale-110 shadow-md' : 'border-transparent opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <img src={av.url} alt={av.label} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                </button>
+              ))}
+
+              {/* Show custom uploaded avatar if active & not matching a preset */}
+              {!AVATAR_PRESETS.some(preset => preset.url === avatarUrl) && (
+                <div className="relative flex-shrink-0 w-12 h-12 rounded-full overflow-hidden border-2 border-brand-primary scale-110 shadow-md bg-brand-bg">
+                  <img src={avatarUrl} alt="custom avatar" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                  <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                    <Check className="w-4 h-4 text-white" />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Custom Drag & Drop Field */}
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              onClick={triggerFileSelect}
+              className={`border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition-all ${
+                isDragging 
+                  ? 'border-brand-primary bg-brand-primary/10' 
+                  : 'border-[#E9ECEF] hover:border-brand-primary/50 bg-brand-bg/30'
+              }`}
+            >
+              <input
+                type="file"
+                ref={fileInputRef}
+                className="hidden"
+                accept="image/*"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleFileUpload(file);
+                }}
+              />
+              
+              {isUploading ? (
+                <div className="flex flex-col items-center justify-center py-2 space-y-2">
+                  <Loader2 className="w-6 h-6 text-brand-primary animate-spin" />
+                  <p className="text-xs text-brand-primary font-bold">{t('uploadingToSupabase')}</p>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-1 space-y-1">
+                  <Upload className="w-5 h-5 text-gray-400" />
+                  <p className="text-xs text-brand-text font-bold">{t('dragDropBrowse')} <span className="text-brand-primary font-black underline">{t('browseBtnLabel')}</span></p>
+                  <p className="text-[10px] text-gray-400 font-medium">{t('uploadSupportMsg')}</p>
+                </div>
+              )}
+            </div>
+
+            {uploadError && (
+              <div className="mt-2 p-2.5 text-xs text-[#D9383A] bg-red-50 border border-red-100 rounded-lg">
+                ⚠️ {uploadError}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="block mb-2 text-sm font-bold text-brand-text">{t('signatureColorAccent')}</label>
+            <div className="flex gap-2">
+              {COLOR_PRESETS.map((col) => (
+                <button
+                  type="button"
+                  key={col}
+                  onClick={() => setColor(col)}
+                  style={{ backgroundColor: col }}
+                  className={`w-8 h-8 rounded-full border-2 transition-transform ${
+                    color === col ? 'border-brand-text scale-115 rotate-12' : 'border-transparent hover:scale-105'
+                  }`}
+                  aria-label={col}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block mb-2 text-sm font-bold text-brand-text">{t('bioOptionalLabel')}</label>
+            <textarea
+              placeholder={t('bioOptionalPlaceholder')}
+              rows={3}
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              maxLength={160}
+              className="w-full px-4 py-3 bg-brand-bg/50 border-2 border-[#E9ECEF] focus:border-brand-primary focus:outline-none rounded-xl text-brand-text text-sm resize-none"
+            />
+          </div>
+
+          <div className="flex gap-3 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-3 font-semibold text-gray-500 hover:text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition-colors"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="submit"
+              className="flex-1 py-3 font-bold text-white bg-brand-primary hover:bg-brand-primary/95 shadow-md hover:shadow-lg transition-transform active:scale-98 rounded-xl"
+            >
+              {t('registerAccountBtn')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
